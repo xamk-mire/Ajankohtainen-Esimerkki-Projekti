@@ -11,6 +11,22 @@ export type SessionListFilters = {
   limit?: number | null
 }
 
+export type ProgressMetric = 'sessions' | 'duration_min' | 'distance_km'
+export type ProgressGranularity = 'week' | 'month'
+
+export type ProgressFilters = {
+  metric: ProgressMetric
+  granularity: ProgressGranularity
+  from: string | null
+  to: string | null
+  activityTypeId: string | null
+}
+
+export type StatsSummaryFilters = {
+  from: string | null
+  to: string | null
+}
+
 export const queryKeys = {
   health: ['health'] as const,
   sessions: (filters: SessionListFilters = {}) => ['sessions', filters] as const,
@@ -21,4 +37,6 @@ export const queryKeys = {
   activityTypes: ['activity-types'] as const,
   goals: (active: boolean | null = null) => ['goals', active] as const,
   session: (id: string) => ['sessions', 'detail', id] as const,
+  progress: (filters: ProgressFilters) => ['stats', 'progress', filters] as const,
+  statsSummary: (filters: StatsSummaryFilters) => ['stats', 'summary', filters] as const,
 }

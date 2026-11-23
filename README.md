@@ -258,10 +258,16 @@ Then open http://localhost:5173. Start the API first so the health indicator can
 | `['activity-types']` | Exercise catalog for selectors |
 | `['goals', active]` | Period goals. `active` is `true`, `false`, or `null` for every goal |
 | `['sessions', 'detail', id]` | One session |
+| `['stats', 'progress', filters]` | Progress series. `filters` includes metric, granularity, from, to, and activity type |
+| `['stats', 'summary', filters]` | Period summary. `filters` includes from and to |
 
 ## Dashboard
 
 `/` is the protected dashboard. It loads `GET /sessions?unscheduled=false` for the signed-in user and shows up to eight dated sessions, latest date first. Each card links to `/sessions/:id`. When there are none, the page says **Create your first session**. Unscheduled sessions are left off this list. A failed load or a forbidden response shows an error banner.
+
+## Progress
+
+`/progress` is behind the same login gate. It loads `GET /stats/progress?metric=sessions&granularity=week` and `GET /stats/summary` for the last 8 weeks. The line chart is dated sessions per week. The bar chart is actual `distance_km` by exercise. An empty series shows a message instead of a chart. A failed load shows an error banner.
 
 ## Sessions list
 

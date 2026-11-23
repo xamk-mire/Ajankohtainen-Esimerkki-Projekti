@@ -1,5 +1,5 @@
 import { clearToken, getToken } from '@/auth/token'
-import type { SessionListFilters } from '@/api/queryKeys'
+import type { ProgressFilters, SessionListFilters, StatsSummaryFilters } from '@/api/queryKeys'
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000'
@@ -423,4 +423,53 @@ export function cloneSession(sessionId: string, body: SessionCloneBody): Promise
 
 export function deleteSession(sessionId: string): Promise<void> {
   return apiDelete(`/sessions/${sessionId}`)
+}
+
+export type SeriesPoint = {
+  period_label: string
+  value: string
+}
+
+export type ActivityTypeBreakdown = {
+  activity_type_id: string
+  activity_name: string
+  session_count: number
+  distance_km: string
+}
+
+export type StatsSummary = {
+  session_count: number
+  total_duration_min: string
+  total_distance_km: string
+  average_intensity: string | null
+  by_activity_type: ActivityTypeBreakdown[]
+}
+
+export function listProgress(filters: ProgressFilters): Promise<SeriesPoint[]> {
+  const params = new URLSearchParams({
+    metric: filters.metric,
+    granularity: filters.granularity,
+  })
+  if (filters.from) {
+    params.set('from', filters.from)
+  }
+  if (filters.to) {
+    params.set('to', filters.to)
+  }
+  if (filters.activityTypeId) {
+    params.set('activity_type_id', filters.activityTypeId)
+  }
+  return apiGet<SeriesPoint[]>(`/stats/progress?${params.toString()}`)
+}
+
+export function getStatsSummary(filters: StatsSummaryFilters): Promise<StatsSummary> {
+  const params = new URLSearchParams()
+  if (filters.from) {
+    params.set('from', filters.from)
+  }
+  if (filters.to) {
+    params.set('to', filters.to)
+  }
+  const query = params.toString()
+  return apiGet<StatsSummary>(query ? `/stats/summary?${query}` : '/stats/summary')
 }
