@@ -181,3 +181,179 @@ def test_summary_is_auth_scoped_and_dated(client: TestClient) -> None:
     assert other_summary.status_code == 200
     assert other_summary.json()["session_count"] == 1
     assert Decimal(other_summary.json()["total_distance_km"]) == Decimal("100")
+
+
+def test_progress_buckets_are_auth_scoped(client: TestClient) -> None:
+    assert client.get("/stats/progress").status_code == 401
+
+    spec = client.get("/openapi.json").json()
+    parameters = spec["paths"]["/stats/progress"]["get"]["parameters"]
+    names = {parameter["name"] for parameter in parameters}
+    assert names == {"metric", "granularity", "activity_type_id", "from", "to"}
+    metric = next(parameter for parameter in parameters if parameter["name"] == "metric")
+    granularity = next(parameter for parameter in parameters if parameter["name"] == "granularity")
+    assert set(metric["schema"]["enum"]) == {"sessions", "duration_min", "distance_km"}
+    assert set(granularity["schema"]["enum"]) == {"week", "month"}
+    point = spec["components"]["schemas"]["SeriesPointRead"]["properties"]
+    assert {"period_label", "value"} <= set(point)
+
+    owner = _auth_header(client, f"s407-a-{uuid.uuid4().hex[:8]}@example.com")
+    other = _auth_header(client, f"s407-b-{uuid.uuid4().hex[:8]}@example.com")
+    bad_metric = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={"metric": "reps", "granularity": "week"},
+    )
+    assert bad_metric.status_code == 422
+    bad_granularity = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={"metric": "sessions", "granularity": "day"},
+    )
+    assert bad_granularity.status_code == 422
+
+    db = client.app.state.testing_sessionmaker()
+    running = ActivityType(name="Running", slug=f"running-{uuid.uuid4().hex[:6]}", is_system=True)
+    bench = ActivityType(name="Bench press", slug=f"bench-{uuid.uuid4().hex[:6]}", is_system=True)
+    duration = UnitType(name="Duration", slug="duration_min", unit_label="min", is_system=True)
+    distance = UnitType(name="Distance", slug="distance_km", unit_label="km", is_system=True)
+    db.add_all([running, bench, duration, distance])
+    db.flush()
+    db.add_all(
+        [
+            ActivityTypeUnitType(
+                activity_type_id=running.id,
+                unit_type_id=duration.id,
+                sort_order=0,
+                is_required=False,
+                per_set=False,
+            ),
+            ActivityTypeUnitType(
+                activity_type_id=running.id,
+                unit_type_id=distance.id,
+                sort_order=1,
+                is_required=False,
+                per_set=False,
+            ),
+        ]
+    )
+    db.commit()
+    running_id = str(running.id)
+    bench_id = str(bench.id)
+    duration_id = str(duration.id)
+    distance_id = str(distance.id)
+    db.close()
+
+    _session(
+        client,
+        owner,
+        name="Sunday",
+        session_at="2026-03-01T09:00:00Z",
+        intensity=4,
+        activity_id=running_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": "9", "actual_value": "3"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Monday",
+        session_at="2026-03-02T09:00:00Z",
+        intensity=6,
+        activity_id=running_id,
+        measurements=[
+            {"unit_type_id": duration_id, "planned_value": "40", "actual_value": "30"},
+            {"unit_type_id": distance_id, "planned_value": "6", "actual_value": "5"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Bench",
+        session_at="2026-03-02T18:00:00Z",
+        intensity=None,
+        activity_id=bench_id,
+        measurements=[],
+    )
+    _session(
+        client,
+        owner,
+        name="Unscheduled",
+        session_at=None,
+        intensity=9,
+        activity_id=running_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "99"},
+        ],
+    )
+    _session(
+        client,
+        other,
+        name="Other",
+        session_at="2026-03-02T09:00:00Z",
+        intensity=10,
+        activity_id=running_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "100"},
+        ],
+    )
+
+    march = {"from": "2026-03-01T00:00:00Z", "to": "2026-03-31T23:59:59Z"}
+    distance_weeks = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={**march, "metric": "distance_km", "granularity": "week"},
+    )
+    assert distance_weeks.status_code == 200
+    assert [(row["period_label"], Decimal(row["value"])) for row in distance_weeks.json()] == [
+        ("2026-W09", Decimal("3")),
+        ("2026-W10", Decimal("5")),
+    ]
+
+    duration_weeks = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={**march, "metric": "duration_min", "granularity": "week"},
+    )
+    assert duration_weeks.status_code == 200
+    assert [(row["period_label"], Decimal(row["value"])) for row in duration_weeks.json()] == [
+        ("2026-W09", Decimal("0")),
+        ("2026-W10", Decimal("30")),
+    ]
+
+    bench_weeks = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={**march, "metric": "sessions", "granularity": "week", "activity_type_id": bench_id},
+    )
+    assert bench_weeks.status_code == 200
+    assert [(row["period_label"], Decimal(row["value"])) for row in bench_weeks.json()] == [
+        ("2026-W10", Decimal("1")),
+    ]
+
+    empty = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={
+            "from": "2026-04-01T00:00:00Z",
+            "to": "2026-04-30T00:00:00Z",
+            "metric": "sessions",
+            "granularity": "month",
+        },
+    )
+    assert empty.status_code == 200
+    assert empty.json() == []
+
+    reversed_range = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={
+            "from": "2026-03-31T00:00:00Z",
+            "to": "2026-03-01T00:00:00Z",
+            "metric": "sessions",
+            "granularity": "week",
+        },
+    )
+    assert reversed_range.status_code == 400
+    assert reversed_range.json()["detail"] == "from must not be after to"

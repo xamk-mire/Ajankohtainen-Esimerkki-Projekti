@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from decimal import Decimal
+from uuid import UUID
 
 from sqlalchemy.orm import Session
 
@@ -11,8 +12,10 @@ from app.repositories.session import list_dated_sessions_for_user
 from app.services.analytics import (
     MeasurementRecord,
     PeriodSummary,
+    SeriesPoint,
     SessionItemRecord,
     SessionRecord,
+    progress_series,
     summarize_sessions,
 )
 from app.services.sessions import InvalidSessionRangeError
@@ -48,6 +51,25 @@ def _session_record(session: WorkoutSession) -> SessionRecord:
     )
 
 
+def _load_records(
+    db: Session,
+    user: User,
+    *,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+) -> list[SessionRecord]:
+    """Dated sessions for the JWT user. Does not take a client-supplied user id."""
+    if starts_at is not None and ends_at is not None and starts_at > ends_at:
+        raise InvalidSessionRangeError()
+    sessions = list_dated_sessions_for_user(
+        db,
+        user.id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+    )
+    return [_session_record(session) for session in sessions]
+
+
 def summary_for_user(
     db: Session,
     user: User,
@@ -57,15 +79,31 @@ def summary_for_user(
 ) -> PeriodSummary:
     """Summarize the authenticated user's dated sessions in the inclusive range.
 
-    ``user`` is the JWT user. This function does not take a client-supplied user id.
     Aggregation is ``summarize_sessions``.
     """
-    if starts_at is not None and ends_at is not None and starts_at > ends_at:
-        raise InvalidSessionRangeError()
-    sessions = list_dated_sessions_for_user(
-        db,
-        user.id,
-        starts_at=starts_at,
-        ends_at=ends_at,
+    return summarize_sessions(
+        _load_records(db, user, starts_at=starts_at, ends_at=ends_at)
     )
-    return summarize_sessions([_session_record(session) for session in sessions])
+
+
+def progress_for_user(
+    db: Session,
+    user: User,
+    *,
+    metric: str,
+    granularity: str,
+    activity_type_id: UUID | None,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+) -> list[SeriesPoint]:
+    """Bucket the authenticated user's dated sessions.
+
+    ``activity_type_id`` is applied inside ``progress_series``, before bucketing.
+    ``metric`` is ``sessions``, ``duration_min``, or ``distance_km``.
+    """
+    return progress_series(
+        _load_records(db, user, starts_at=starts_at, ends_at=ends_at),
+        metric=metric,
+        granularity=granularity,
+        activity_type_id=activity_type_id,
+    )

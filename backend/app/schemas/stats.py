@@ -32,3 +32,17 @@ class StatsSummaryRead(BaseModel):
     total_distance_km: Decimal
     average_intensity: Decimal | None
     by_activity_type: list[ActivityTypeBreakdownRead]
+
+
+class SeriesPointRead(BaseModel):
+    """One progress chart point for the current user.
+
+    ``metric`` is ``sessions``, ``duration_min``, or ``distance_km``. Volume
+    metrics sum ``actual_value`` for that unit slug. Weeks are ISO weeks
+    starting Monday (``2026-W10``). Months are calendar months (``2026-03``).
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    period_label: str
+    value: Decimal
