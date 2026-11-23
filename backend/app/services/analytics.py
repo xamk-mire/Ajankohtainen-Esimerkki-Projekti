@@ -2,16 +2,18 @@
 
 Callers pass lists that are already limited to one user. This module does not
 query the database, does not accept a user id, and does not import FastAPI or
-SQLAlchemy. Time series and streak functions belong in later tickets.
+SQLAlchemy. Streak functions belong in a later ticket.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
 DURATION_UNIT_SLUG = "duration_min"
 DISTANCE_UNIT_SLUG = "distance_km"
+SERIES_METRICS = ("sessions", DURATION_UNIT_SLUG, DISTANCE_UNIT_SLUG)
+SERIES_GRANULARITIES = ("week", "month")
 
 
 @dataclass(frozen=True)
@@ -155,3 +157,88 @@ def summarize_sessions(sessions: list[SessionRecord]) -> PeriodSummary:
         average_intensity=average,
         by_activity_type=breakdown,
     )
+
+
+class InvalidProgressSeries(ValueError):
+    """``metric`` or ``granularity`` is outside the documented set."""
+
+
+@dataclass(frozen=True)
+class SeriesPoint:
+    """One chart point. ``value`` is a session count or a measurement total."""
+
+    period_label: str
+    value: Decimal
+
+
+def _utc_date(session_at: datetime) -> date:
+    if session_at.tzinfo is None:
+        return session_at.date()
+    return session_at.astimezone(timezone.utc).date()
+
+
+def _period_label(day: date, granularity: str) -> str:
+    """Label a UTC calendar day.
+
+    Weeks are ISO weeks, which start on Monday. The label uses the ISO year,
+    so a week that crosses 1 January stays one bucket: ``2026-W10``. Months
+    are calendar months: ``2026-03``.
+    """
+    if granularity == "week":
+        iso = day.isocalendar()
+        return f"{iso.year}-W{iso.week:02d}"
+    return f"{day.year:04d}-{day.month:02d}"
+
+
+def progress_series(
+    sessions: list[SessionRecord],
+    *,
+    metric: str,
+    granularity: str,
+    activity_type_id: UUID | None = None,
+) -> list[SeriesPoint]:
+    """Bucket dated sessions by ISO week or calendar month.
+
+    ``metric`` is ``sessions``, ``duration_min``, or ``distance_km``. Volume
+    metrics sum ``actual_value`` for that unit slug. Planned values are not
+    used. A ``sessions`` point is a whole-number count stored as ``Decimal``.
+
+    Sessions with a null ``session_at`` are skipped. A naive ``session_at`` is
+    treated as UTC. Only periods that contain at least one included session
+    are returned; an empty input returns ``[]``.
+
+    ``activity_type_id``, when set, is applied before bucketing. A session
+    counts, and only its matching exercise lines contribute volume, when one
+    of its items uses that activity type.
+    """
+    if metric not in SERIES_METRICS:
+        allowed = ", ".join(SERIES_METRICS)
+        raise InvalidProgressSeries(f"metric must be one of: {allowed}")
+    if granularity not in SERIES_GRANULARITIES:
+        allowed = ", ".join(SERIES_GRANULARITIES)
+        raise InvalidProgressSeries(f"granularity must be one of: {allowed}")
+
+    totals: dict[str, Decimal] = {}
+    for session in sessions:
+        if session.session_at is None:
+            continue
+        items = session.items
+        if activity_type_id is not None:
+            items = tuple(
+                item for item in items if item.activity_type_id == activity_type_id
+            )
+            if not items:
+                continue
+        label = _period_label(_utc_date(session.session_at), granularity)
+        if metric == "sessions":
+            contribution = Decimal(1)
+        else:
+            contribution = sum(
+                (_sum_actual(item.measurements, metric) for item in items),
+                Decimal(0),
+            )
+        totals[label] = totals.get(label, Decimal(0)) + contribution
+
+    return [
+        SeriesPoint(period_label=label, value=totals[label]) for label in sorted(totals)
+    ]
