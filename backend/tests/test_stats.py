@@ -1,4 +1,5 @@
 import uuid
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -357,3 +358,79 @@ def test_progress_buckets_are_auth_scoped(client: TestClient) -> None:
     )
     assert reversed_range.status_code == 400
     assert reversed_range.json()["detail"] == "from must not be after to"
+
+
+def _noon(day: date) -> str:
+    return datetime(day.year, day.month, day.day, 12, 0, tzinfo=timezone.utc).isoformat()
+
+
+def test_streaks_use_the_callers_dated_history(client: TestClient) -> None:
+    assert client.get("/stats/streaks").status_code == 401
+
+    spec = client.get("/openapi.json").json()
+    operation = spec["paths"]["/stats/streaks"]["get"]
+    assert operation.get("parameters", []) == []
+    assert "all-history" in operation["description"].lower()
+    properties = spec["components"]["schemas"]["StreaksRead"]["properties"]
+    assert {"current", "longest"} <= set(properties)
+    assert "from/to" in spec["components"]["schemas"]["StreaksRead"]["description"]
+
+    owner = _auth_header(client, f"s408-a-{uuid.uuid4().hex[:8]}@example.com")
+    other = _auth_header(client, f"s408-b-{uuid.uuid4().hex[:8]}@example.com")
+    empty = client.get("/stats/streaks", headers=owner)
+    assert empty.status_code == 200
+    assert empty.json() == {"current": 0, "longest": 0}
+
+    db = client.app.state.testing_sessionmaker()
+    activity = ActivityType(name="Running", slug=f"running-{uuid.uuid4().hex[:6]}", is_system=True)
+    db.add(activity)
+    db.commit()
+    activity_id = str(activity.id)
+    db.close()
+
+    today = datetime.now(timezone.utc).date()
+    for offset in (1, 2):
+        _session(
+            client,
+            owner,
+            name=f"Recent {offset}",
+            session_at=_noon(today - timedelta(days=offset)),
+            intensity=5,
+            activity_id=activity_id,
+            measurements=[],
+        )
+    _session(
+        client,
+        owner,
+        name="Same day",
+        session_at=_noon(today - timedelta(days=1)),
+        intensity=5,
+        activity_id=activity_id,
+        measurements=[],
+    )
+    _session(
+        client,
+        owner,
+        name="Unscheduled",
+        session_at=None,
+        intensity=5,
+        activity_id=activity_id,
+        measurements=[],
+    )
+    for offset in range(8):
+        _session(
+            client,
+            other,
+            name=f"Other {offset}",
+            session_at=_noon(today - timedelta(days=offset)),
+            intensity=5,
+            activity_id=activity_id,
+            measurements=[],
+        )
+
+    streaks = client.get("/stats/streaks", headers=owner)
+    assert streaks.status_code == 200
+    assert streaks.json() == {"current": 2, "longest": 2}
+    other_streaks = client.get("/stats/streaks", headers=other)
+    assert other_streaks.status_code == 200
+    assert other_streaks.json() == {"current": 8, "longest": 8}

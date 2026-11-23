@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.stats import SeriesPointRead, StatsSummaryRead
+from app.schemas.stats import SeriesPointRead, StatsSummaryRead, StreaksRead
 from app.services.analytics import InvalidProgressSeries
 from app.services.sessions import InvalidSessionRangeError
-from app.services.stats import progress_for_user, summary_for_user
+from app.services.stats import progress_for_user, streaks_for_user, summary_for_user
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
@@ -107,3 +107,20 @@ def read_progress(
             detail=str(exc),
         ) from None
     return [SeriesPointRead.model_validate(point, from_attributes=True) for point in points]
+
+
+@router.get("/streaks", response_model=StreaksRead)
+def read_streaks(
+    db: Session = Depends(get_db),
+    current_user: User = Security(get_current_user),
+) -> StreaksRead:
+    """All-history day streak for the current user.
+
+    There is no from/to window. The numbers come from ``session_streaks``:
+    consecutive UTC dates with at least one dated session. Today does not have
+    to contain a session. Unscheduled sessions do not count.
+    """
+    return StreaksRead.model_validate(
+        streaks_for_user(db, current_user),
+        from_attributes=True,
+    )

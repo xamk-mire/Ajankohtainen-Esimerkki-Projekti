@@ -1,6 +1,6 @@
 """Load one user's sessions and call pure analytics. No HTTP here."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -15,7 +15,9 @@ from app.services.analytics import (
     SeriesPoint,
     SessionItemRecord,
     SessionRecord,
+    StreakSummary,
     progress_series,
+    session_streaks,
     summarize_sessions,
 )
 from app.services.sessions import InvalidSessionRangeError
@@ -106,4 +108,16 @@ def progress_for_user(
         metric=metric,
         granularity=granularity,
         activity_type_id=activity_type_id,
+    )
+
+
+def streaks_for_user(db: Session, user: User) -> StreakSummary:
+    """All-history day streak for the authenticated user.
+
+    Loads every dated session for that user and calls ``session_streaks``.
+    There is no from/to window. ``as_of`` is today's UTC date.
+    """
+    return session_streaks(
+        _load_records(db, user, starts_at=None, ends_at=None),
+        as_of=datetime.now(timezone.utc).date(),
     )

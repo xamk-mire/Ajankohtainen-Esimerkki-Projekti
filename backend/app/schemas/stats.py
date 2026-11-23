@@ -46,3 +46,19 @@ class SeriesPointRead(BaseModel):
 
     period_label: str
     value: Decimal
+
+
+class StreaksRead(BaseModel):
+    """All-history day streak for the current user. Not a from/to window.
+
+    A day counts when at least one dated session falls on that UTC date.
+    Unscheduled sessions do not count. Several sessions on one day count once.
+    ``current`` is the run that reaches today or yesterday, so today does not
+    have to contain a session. ``longest`` is the longest run in that history.
+    Both are zero when the user has no dated sessions.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    current: int
+    longest: int
