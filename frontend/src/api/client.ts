@@ -520,3 +520,38 @@ export function getPeriodComparison(filters: StatsSummaryFilters): Promise<Perio
   }
   return apiGet<PeriodComparison>(`/stats/compare?${params.toString()}`)
 }
+
+function filenameFromDisposition(header: string | null): string | null {
+  if (!header) {
+    return null
+  }
+  const match = /filename="([^"]+)"/.exec(header)
+  return match?.[1] ?? null
+}
+
+export async function downloadPeriodCsv(filters: StatsSummaryFilters): Promise<void> {
+  const params = new URLSearchParams()
+  if (filters.from) {
+    params.set('from', filters.from)
+  }
+  if (filters.to) {
+    params.set('to', filters.to)
+  }
+  const query = params.toString()
+  const path = query ? `/stats/export?${query}` : '/stats/export'
+  const response = await fetch(apiUrl(path), { headers: requestHeaders() })
+  if (!response.ok) {
+    if (response.status === 401) {
+      clearToken()
+    }
+    throw await parseError(response)
+  }
+  const blob = await response.blob()
+  const filename = filenameFromDisposition(response.headers.get('Content-Disposition')) ?? 'sessions.csv'
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
+}

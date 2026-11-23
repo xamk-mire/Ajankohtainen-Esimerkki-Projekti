@@ -4,6 +4,8 @@ Every function takes the authenticated ``User`` and passes ``user.id`` into
 the repository. None of them accept a user id from the request.
 """
 
+import csv
+import io
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -220,3 +222,92 @@ def compare_periods_for_user(
         delta_distance_km=current.total_distance_km - previous.total_distance_km,
         delta_average_intensity=intensity_delta,
     )
+
+
+def _csv_cell(value: datetime | Decimal | int | str | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    return str(value)
+
+
+def period_csv_for_user(
+    db: Session,
+    user: User,
+    *,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+) -> str:
+    """CSV of this user's summary and dated measurements for the inclusive range.
+
+    Sessions come from ``list_dated_sessions_for_user``. Totals come from
+    ``summarize_sessions``. Unscheduled sessions are omitted. Another user's
+    sessions are not loaded.
+    """
+    if starts_at is not None and ends_at is not None and starts_at > ends_at:
+        raise InvalidSessionRangeError()
+    sessions = list_dated_sessions_for_user(
+        db,
+        user.id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+    )
+    summary = summarize_sessions([_session_record(session) for session in sessions])
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(["metric", "value"])
+    writer.writerow(["session_count", summary.session_count])
+    writer.writerow(["total_duration_min", _csv_cell(summary.total_duration_min)])
+    writer.writerow(["total_distance_km", _csv_cell(summary.total_distance_km)])
+    writer.writerow(["average_intensity", _csv_cell(summary.average_intensity)])
+    writer.writerow([])
+    writer.writerow(
+        [
+            "session_at",
+            "name",
+            "status",
+            "intensity",
+            "activity_name",
+            "unit_slug",
+            "set_index",
+            "planned_value",
+            "actual_value",
+        ]
+    )
+    for session in sessions:
+        items = sorted(session.items, key=lambda item: item.sort_order)
+        if not items:
+            writer.writerow(
+                [
+                    _csv_cell(session.session_at),
+                    session.name,
+                    session.status,
+                    _csv_cell(session.intensity),
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                ]
+            )
+            continue
+        for item in items:
+            measurements = item.measurements or [None]
+            for measurement in measurements:
+                writer.writerow(
+                    [
+                        _csv_cell(session.session_at),
+                        session.name,
+                        session.status,
+                        _csv_cell(session.intensity),
+                        item.activity_type.name,
+                        "" if measurement is None else measurement.unit_type.slug,
+                        "" if measurement is None else _csv_cell(measurement.set_index),
+                        "" if measurement is None else _csv_cell(measurement.planned_value),
+                        "" if measurement is None else _csv_cell(measurement.actual_value),
+                    ]
+                )
+    return buffer.getvalue()

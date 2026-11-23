@@ -1,4 +1,6 @@
 import uuid
+import csv
+import io
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -755,6 +757,150 @@ def test_compare_uses_the_previous_window_for_the_caller(client: TestClient) -> 
         "/stats/compare",
         headers=owner,
         params={"from": current_to.isoformat(), "to": current_from.isoformat()},
+    )
+    assert reversed_range.status_code == 400
+    assert reversed_range.json()["detail"] == "from must not be after to"
+
+
+def test_export_csv_is_the_callers_dated_period(client: TestClient) -> None:
+    assert client.get("/stats/export").status_code == 401
+
+    spec = client.get("/openapi.json").json()
+    parameters = {
+        parameter["name"]
+        for parameter in spec["paths"]["/stats/export"]["get"]["parameters"]
+    }
+    assert parameters == {"from", "to"}
+
+    owner = _auth_header(client, f"s4s3-a-{uuid.uuid4().hex[:8]}@example.com")
+    other = _auth_header(client, f"s4s3-b-{uuid.uuid4().hex[:8]}@example.com")
+
+    db = client.app.state.testing_sessionmaker()
+    activity = ActivityType(name="Running", slug=f"running-{uuid.uuid4().hex[:6]}", is_system=True)
+    duration = UnitType(name="Duration", slug="duration_min", unit_label="min", is_system=True)
+    distance = UnitType(name="Distance", slug="distance_km", unit_label="km", is_system=True)
+    db.add_all([activity, duration, distance])
+    db.flush()
+    db.add_all(
+        [
+            ActivityTypeUnitType(
+                activity_type_id=activity.id,
+                unit_type_id=duration.id,
+                sort_order=0,
+                is_required=False,
+                per_set=False,
+            ),
+            ActivityTypeUnitType(
+                activity_type_id=activity.id,
+                unit_type_id=distance.id,
+                sort_order=1,
+                is_required=False,
+                per_set=False,
+            ),
+        ]
+    )
+    db.commit()
+    activity_id = str(activity.id)
+    duration_id = str(duration.id)
+    distance_id = str(distance.id)
+    db.close()
+
+    window_from = datetime(2026, 3, 9, 0, 0, tzinfo=timezone.utc)
+    window_to = datetime(2026, 3, 15, 23, 59, 59, tzinfo=timezone.utc)
+    _session(
+        client,
+        owner,
+        name="Easy, run",
+        session_at=datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc).isoformat(),
+        intensity=6,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": "20", "actual_value": "12"},
+            {"unit_type_id": duration_id, "planned_value": None, "actual_value": "30"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Older",
+        session_at=datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc).isoformat(),
+        intensity=3,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "50"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Unscheduled",
+        session_at=None,
+        intensity=8,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "99"},
+        ],
+    )
+    _session(
+        client,
+        other,
+        name="Other",
+        session_at=datetime(2026, 3, 11, 12, 0, tzinfo=timezone.utc).isoformat(),
+        intensity=9,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "100"},
+        ],
+    )
+
+    exported = client.get(
+        "/stats/export",
+        headers=owner,
+        params={
+            "from": window_from.isoformat(),
+            "to": window_to.isoformat(),
+            "user_id": "00000000-0000-4000-8000-000000000099",
+        },
+    )
+    assert exported.status_code == 200
+    assert exported.headers["content-type"].startswith("text/csv")
+    disposition = exported.headers["content-disposition"]
+    assert disposition.startswith("attachment;")
+    assert 'filename="sessions-2026-03-09-to-2026-03-15.csv"' in disposition
+
+    rows = list(csv.reader(io.StringIO(exported.text)))
+    metrics = {row[0]: row[1] for row in rows[1:5]}
+    assert metrics["session_count"] == "1"
+    assert Decimal(metrics["total_distance_km"]) == Decimal("12")
+    assert Decimal(metrics["total_duration_min"]) == Decimal("30")
+    assert "100" not in exported.text
+    assert "99" not in exported.text
+    assert "50" not in exported.text
+    assert "Other" not in exported.text
+    assert "Unscheduled" not in exported.text
+    assert "Older" not in exported.text
+    detail = rows[rows.index([]) + 1 :]
+    assert detail[0] == [
+        "session_at",
+        "name",
+        "status",
+        "intensity",
+        "activity_name",
+        "unit_slug",
+        "set_index",
+        "planned_value",
+        "actual_value",
+    ]
+    assert any(
+        row[1] == "Easy, run" and row[5] == "distance_km" and Decimal(row[8]) == Decimal("12")
+        for row in detail[1:]
+    )
+    assert any(Decimal(row[7]) == Decimal("20") for row in detail[1:])
+
+    reversed_range = client.get(
+        "/stats/export",
+        headers=owner,
+        params={"from": window_to.isoformat(), "to": window_from.isoformat()},
     )
     assert reversed_range.status_code == 400
     assert reversed_range.json()["detail"] == "from must not be after to"

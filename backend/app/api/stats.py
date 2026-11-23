@@ -1,8 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Security, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, Security, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_current_user
@@ -20,6 +20,7 @@ from app.services.sessions import InvalidSessionRangeError
 from app.services.stats import (
     compare_periods_for_user,
     goal_progress_for_user,
+    period_csv_for_user,
     progress_for_user,
     streaks_for_user,
     summary_for_user,
@@ -214,3 +215,59 @@ def read_comparison(
             detail="from must not be after to",
         ) from None
     return PeriodComparisonRead.model_validate(comparison, from_attributes=True)
+
+
+def _export_filename(starts_at: datetime | None, ends_at: datetime | None) -> str:
+    if starts_at is None and ends_at is None:
+        return "sessions.csv"
+
+    def stamp(value: datetime | None) -> str:
+        if value is None:
+            return "open"
+        aware = value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+        return aware.astimezone(timezone.utc).date().isoformat()
+
+    return f"sessions-{stamp(starts_at)}-to-{stamp(ends_at)}.csv"
+
+
+@router.get("/export")
+def export_period(
+    session_from: Annotated[
+        datetime | None,
+        Query(
+            alias="from",
+            description="Inclusive lower bound on session_at. Unscheduled sessions are excluded.",
+        ),
+    ] = None,
+    session_to: Annotated[
+        datetime | None,
+        Query(
+            alias="to",
+            description="Inclusive upper bound on session_at. Unscheduled sessions are excluded.",
+        ),
+    ] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Security(get_current_user),
+) -> Response:
+    """Download this user's summary and measurements for the selected period.
+
+    The file is the same dated slice as the summary. There is no ``user_id`` query.
+    """
+    try:
+        body = period_csv_for_user(
+            db,
+            current_user,
+            starts_at=session_from,
+            ends_at=session_to,
+        )
+    except InvalidSessionRangeError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="from must not be after to",
+        ) from None
+    filename = _export_filename(session_from, session_to)
+    return Response(
+        content=body,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

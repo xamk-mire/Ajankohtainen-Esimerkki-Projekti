@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getPeriodComparison, getStatsSummary, listGoalProgress, type GoalProgress, type PeriodComparison } from '@/api/client'
+import { downloadPeriodCsv, getPeriodComparison, getStatsSummary, listGoalProgress, type GoalProgress, type PeriodComparison } from '@/api/client'
 import { failureMessage } from '@/api/messages'
 import { queryKeys, type StatsSummaryFilters } from '@/api/queryKeys'
 import { ErrorBanner } from '@/components/StatusMessage'
 import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { dayEndIso, dayStartIso } from '@/sessions/display'
 
 const inputClassName =
@@ -82,6 +83,8 @@ function formatIntensity(value: string | null): string {
 
 export default function StatWidgets() {
   const [period, setPeriod] = useState<PeriodChoice>('8-weeks')
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
   const filters = filtersFor(period)
   const summaryQuery = useQuery({
     queryKey: queryKeys.statsSummary(filters),
@@ -110,26 +113,49 @@ export default function StatWidgets() {
             Dated sessions only. These numbers are the summary for the period you pick.
           </p>
         </div>
-        <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Period
-          <select
-            className={inputClassName}
-            value={period}
-            onChange={(event) => {
-              const next = event.target.value
-              setPeriod(next === 'week' || next === 'month' ? next : '8-weeks')
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Period
+            <select
+              className={inputClassName}
+              value={period}
+              onChange={(event) => {
+                const next = event.target.value
+                setPeriod(next === 'week' || next === 'month' ? next : '8-weeks')
+              }}
+            >
+              <option value="8-weeks">Last 8 weeks</option>
+              <option value="week">This week</option>
+              <option value="month">This month</option>
+            </select>
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={exporting}
+            onClick={() => {
+              setExporting(true)
+              setExportError(null)
+              void downloadPeriodCsv(filters)
+                .catch((caught: unknown) => {
+                  setExportError(
+                    failureMessage(caught, 'Could not download this period.', 'You cannot download this period.'),
+                  )
+                })
+                .finally(() => {
+                  setExporting(false)
+                })
             }}
           >
-            <option value="8-weeks">Last 8 weeks</option>
-            <option value="week">This week</option>
-            <option value="month">This month</option>
-          </select>
-        </label>
+            {exporting ? 'Downloading…' : 'Download CSV'}
+          </Button>
+        </div>
       </div>
       {summaryQuery.isPending ? (
         <p className="text-sm text-muted-foreground">Loading this period…</p>
       ) : null}
       {error ? <ErrorBanner>{error}</ErrorBanner> : null}
+      {exportError ? <ErrorBanner>{exportError}</ErrorBanner> : null}
       {summary ? (
         <ul className="grid gap-3 sm:grid-cols-2">
           <li>

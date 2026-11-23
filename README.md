@@ -192,6 +192,7 @@ The math is pure Python in `backend/app/services/analytics.py`. That file does n
 | `GET /stats/streaks` | `current` and `longest` day counts | No query parameters. This is the user's whole dated history, not a `from`/`to` window. |
 | `GET /stats/goal-progress` | Active goals as a percent of this period's actual total for that unit slug | `from` and `to`, same bounds as the summary. Inactive goals are omitted. The percent is `actual_total / target_value * 100`. |
 | `GET /stats/compare` | Current summary, the previous window of the same length, and the difference | `from` and `to` are both required. The previous window ends immediately before `from`. Both sides use the summary. |
+| `GET /stats/export` | CSV download of that summary plus one row per dated measurement | `from` and `to`, same inclusive bounds. Unscheduled sessions are omitted. The response is `text/csv` with `Content-Disposition: attachment`. |
 
 A streak is consecutive UTC calendar days with at least one dated session, not a run of weeks. Several sessions on the same day count as one day, and unscheduled sessions do not count. `current` is the run that reaches today or yesterday, so today does not already need a session. If the latest session is older than yesterday, `current` is 0. `longest` is the longest run in that history. An empty history returns zeros.
 
@@ -282,7 +283,7 @@ Then open http://localhost:5173. Start the API first so the health indicator can
 
 ## Dashboard
 
-`/` is the protected dashboard. It loads `GET /sessions?unscheduled=false` for the signed-in user and shows up to eight dated sessions, latest date first. Each card links to `/sessions/:id`. Above that list, one period control loads `GET /stats/summary` for the last 8 weeks, this week (Monday start), or this month. Session count, duration, distance, and average intensity all come from that response. The same range also loads `GET /stats/compare`, which repeats that summary for the window of the same length immediately before and shows the previous totals and the change. Average intensity is blank when the period has none. While the summary loads, the page says **Loading this period…**. When there are no recent sessions, the list says **Create your first session**. Unscheduled sessions are left off this list. A failed load or a forbidden response shows an error banner.
+`/` is the protected dashboard. It loads `GET /sessions?unscheduled=false` for the signed-in user and shows up to eight dated sessions, latest date first. Each card links to `/sessions/:id`. Above that list, one period control loads `GET /stats/summary` for the last 8 weeks, this week (Monday start), or this month. Session count, duration, distance, and average intensity all come from that response. The same range also loads `GET /stats/compare`, which repeats that summary for the window of the same length immediately before and shows the previous totals and the change. **Download CSV** saves `GET /stats/export` for that range: the summary metrics, then one row per dated measurement. Average intensity is blank when the period has none. While the summary loads, the page says **Loading this period…**. When there are no recent sessions, the list says **Create your first session**. Unscheduled sessions are left off this list. A failed load or a forbidden response shows an error banner.
 
 ## Progress
 
