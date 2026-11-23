@@ -267,7 +267,7 @@ Then open http://localhost:5173. Start the API first so the health indicator can
 
 ## Progress
 
-`/progress` is behind the same login gate. It loads `GET /stats/progress?metric=sessions&granularity=week` and `GET /stats/summary` for the last 8 weeks. The line chart is dated sessions per week. The bar chart is actual `distance_km` by exercise. An empty series shows a message instead of a chart. A failed load shows an error banner.
+`/progress` is behind the same login gate. **From**, **To**, and **Group by** (week or month) reload `GET /stats/progress?metric=sessions` and `GET /stats/summary`. The default range is the last 8 weeks, and each date covers the whole local day. A start after the end shows **From must not be after to** and does not request that range. The line chart is dated sessions per week or month. The bar chart is actual `distance_km` by exercise. An empty series shows a message instead of a chart. A failed load shows an error banner.
 
 ## Sessions list
 
