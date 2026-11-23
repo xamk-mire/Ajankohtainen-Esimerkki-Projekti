@@ -10,6 +10,7 @@ import {
 import { queryKeys } from '@/api/queryKeys'
 import { failureMessage } from '@/api/messages'
 import { EmptyState, ErrorBanner } from '@/components/StatusMessage'
+import StatWidgets from '@/components/StatWidgets'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import {
@@ -92,6 +93,8 @@ export default function DashboardPage() {
           {apiBaseUrl}
         </code>
       </p>
+
+      <StatWidgets />
 
       {sessionsQuery.isPending ? (
         <p className="text-sm text-muted-foreground">Loading sessions…</p>

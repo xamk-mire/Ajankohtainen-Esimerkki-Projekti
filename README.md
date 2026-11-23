@@ -263,7 +263,7 @@ Then open http://localhost:5173. Start the API first so the health indicator can
 
 ## Dashboard
 
-`/` is the protected dashboard. It loads `GET /sessions?unscheduled=false` for the signed-in user and shows up to eight dated sessions, latest date first. Each card links to `/sessions/:id`. When there are none, the page says **Create your first session**. Unscheduled sessions are left off this list. A failed load or a forbidden response shows an error banner.
+`/` is the protected dashboard. It loads `GET /sessions?unscheduled=false` for the signed-in user and shows up to eight dated sessions, latest date first. Each card links to `/sessions/:id`. Above that list, one period control loads `GET /stats/summary` for the last 8 weeks, this week (Monday start), or this month. Session count, duration, distance, and average intensity all come from that response. Average intensity is blank when the period has none. While the summary loads, the page says **Loading this period…**. When there are no recent sessions, the list says **Create your first session**. Unscheduled sessions are left off this list. A failed load or a forbidden response shows an error banner.
 
 ## Progress
 
