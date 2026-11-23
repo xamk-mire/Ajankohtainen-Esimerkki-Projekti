@@ -81,6 +81,39 @@ def get_session_for_user(
     return db.scalars(statement).unique().one_or_none()
 
 
+def list_dated_sessions_for_user(
+    db: Session,
+    user_id: uuid.UUID,
+    *,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+) -> list[WorkoutSession]:
+    """This user's sessions that have a ``session_at`` inside the inclusive range.
+
+    Items, activity types, measurements, and unit slugs are loaded for analytics.
+    Unscheduled sessions are omitted. The caller must pass the authenticated user id.
+    """
+    statement = (
+        select(WorkoutSession)
+        .where(
+            WorkoutSession.user_id == user_id,
+            WorkoutSession.session_at.is_not(None),
+        )
+        .options(
+            selectinload(WorkoutSession.items).selectinload(WorkoutSessionItem.activity_type),
+            selectinload(WorkoutSession.items)
+            .selectinload(WorkoutSessionItem.measurements)
+            .selectinload(WorkoutSessionMeasurement.unit_type),
+        )
+        .order_by(WorkoutSession.session_at.asc())
+    )
+    if starts_at is not None:
+        statement = statement.where(WorkoutSession.session_at >= starts_at)
+    if ends_at is not None:
+        statement = statement.where(WorkoutSession.session_at <= ends_at)
+    return list(db.scalars(statement).unique().all())
+
+
 def list_measurement_rows_for_user(
     db: Session,
     user_id: uuid.UUID,
