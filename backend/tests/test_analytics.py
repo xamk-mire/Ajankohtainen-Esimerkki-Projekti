@@ -9,7 +9,7 @@ From ``backend/``:
     pytest tests/test_analytics.py
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -22,6 +22,7 @@ from app.services.analytics import (
     SessionItemRecord,
     SessionRecord,
     goal_completion,
+    previous_window,
     progress_series,
     session_streaks,
     summarize_sessions,
@@ -274,3 +275,14 @@ def test_goal_completion_uses_actuals_for_the_goal_unit() -> None:
     assert rows[1].actual_total == Decimal("60")
     assert rows[1].completion_percent == Decimal("120")
     assert goal_completion(sessions, []) == []
+
+
+def test_previous_window_matches_length_and_ends_before_the_range() -> None:
+    starts_at = datetime(2026, 3, 9, 0, 0, tzinfo=timezone.utc)
+    ends_at = datetime(2026, 3, 15, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    previous_start, previous_end = previous_window(starts_at, ends_at)
+    assert previous_end - previous_start == ends_at - starts_at
+    assert previous_end == starts_at - timedelta(microseconds=1)
+    assert previous_start == datetime(2026, 3, 2, 0, 0, tzinfo=timezone.utc)
+    with pytest.raises(ValueError):
+        previous_window(ends_at, starts_at)

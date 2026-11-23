@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -81,3 +82,25 @@ class GoalProgressRead(BaseModel):
     target_value: Decimal
     actual_total: Decimal
     completion_percent: Decimal | None
+
+
+class PeriodComparisonRead(BaseModel):
+    """Selected window against the window of the same length immediately before it.
+
+    Both summaries are the current user's dated sessions. Deltas are current
+    minus previous. ``delta_average_intensity`` is null when either window has
+    no intensity.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    current_from: datetime
+    current_to: datetime
+    previous_from: datetime
+    previous_to: datetime
+    current: StatsSummaryRead
+    previous: StatsSummaryRead
+    delta_session_count: int
+    delta_duration_min: Decimal
+    delta_distance_km: Decimal
+    delta_average_intensity: Decimal | None

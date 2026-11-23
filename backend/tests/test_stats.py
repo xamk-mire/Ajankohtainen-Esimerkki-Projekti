@@ -623,3 +623,138 @@ def test_goal_progress_uses_active_goals_for_the_caller(client: TestClient) -> N
     assert rows[0]["unit_slug"] == "distance_km"
     assert Decimal(rows[0]["actual_total"]) == Decimal("5")
     assert Decimal(rows[0]["completion_percent"]) == Decimal("25")
+
+
+def test_compare_uses_the_previous_window_for_the_caller(client: TestClient) -> None:
+    assert client.get("/stats/compare").status_code == 401
+
+    spec = client.get("/openapi.json").json()
+    parameters = spec["paths"]["/stats/compare"]["get"]["parameters"]
+    assert {parameter["name"] for parameter in parameters} == {"from", "to"}
+    assert all(parameter["required"] for parameter in parameters)
+
+    owner = _auth_header(client, f"s4s2-a-{uuid.uuid4().hex[:8]}@example.com")
+    other = _auth_header(client, f"s4s2-b-{uuid.uuid4().hex[:8]}@example.com")
+    assert client.get("/stats/compare", headers=owner).status_code == 422
+
+    db = client.app.state.testing_sessionmaker()
+    activity = ActivityType(name="Running", slug=f"running-{uuid.uuid4().hex[:6]}", is_system=True)
+    duration = UnitType(name="Duration", slug="duration_min", unit_label="min", is_system=True)
+    distance = UnitType(name="Distance", slug="distance_km", unit_label="km", is_system=True)
+    db.add_all([activity, duration, distance])
+    db.flush()
+    db.add_all(
+        [
+            ActivityTypeUnitType(
+                activity_type_id=activity.id,
+                unit_type_id=duration.id,
+                sort_order=0,
+                is_required=False,
+                per_set=False,
+            ),
+            ActivityTypeUnitType(
+                activity_type_id=activity.id,
+                unit_type_id=distance.id,
+                sort_order=1,
+                is_required=False,
+                per_set=False,
+            ),
+        ]
+    )
+    db.commit()
+    activity_id = str(activity.id)
+    duration_id = str(duration.id)
+    distance_id = str(distance.id)
+    db.close()
+
+    current_from = datetime(2026, 3, 9, 0, 0, tzinfo=timezone.utc)
+    current_to = datetime(2026, 3, 15, 23, 59, 59, 999999, tzinfo=timezone.utc)
+    _session(
+        client,
+        owner,
+        name="Current",
+        session_at=current_from.isoformat(),
+        intensity=6,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": "20", "actual_value": "12"},
+            {"unit_type_id": duration_id, "planned_value": None, "actual_value": "30"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Previous",
+        session_at=datetime(2026, 3, 8, 12, 0, tzinfo=timezone.utc).isoformat(),
+        intensity=4,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "5"},
+            {"unit_type_id": duration_id, "planned_value": None, "actual_value": "10"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Older",
+        session_at=datetime(2026, 3, 1, 12, 0, tzinfo=timezone.utc).isoformat(),
+        intensity=9,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "50"},
+        ],
+    )
+    _session(
+        client,
+        owner,
+        name="Unscheduled",
+        session_at=None,
+        intensity=8,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "99"},
+        ],
+    )
+    _session(
+        client,
+        other,
+        name="Other",
+        session_at=datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc).isoformat(),
+        intensity=9,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "100"},
+        ],
+    )
+
+    compared = client.get(
+        "/stats/compare",
+        headers=owner,
+        params={
+            "from": current_from.isoformat(),
+            "to": current_to.isoformat(),
+            "user_id": "00000000-0000-4000-8000-000000000099",
+        },
+    )
+    assert compared.status_code == 200
+    body = compared.json()
+    assert datetime.fromisoformat(body["previous_to"]) < datetime.fromisoformat(body["current_from"])
+    previous_span = datetime.fromisoformat(body["previous_to"]) - datetime.fromisoformat(body["previous_from"])
+    current_span = datetime.fromisoformat(body["current_to"]) - datetime.fromisoformat(body["current_from"])
+    assert previous_span == current_span
+    assert body["current"]["session_count"] == 1
+    assert body["previous"]["session_count"] == 1
+    assert Decimal(body["current"]["total_distance_km"]) == Decimal("12")
+    assert Decimal(body["previous"]["total_distance_km"]) == Decimal("5")
+    assert Decimal(body["delta_distance_km"]) == Decimal("7")
+    assert Decimal(body["delta_duration_min"]) == Decimal("20")
+    assert body["delta_session_count"] == 0
+    assert Decimal(body["delta_average_intensity"]) == Decimal("2")
+
+    reversed_range = client.get(
+        "/stats/compare",
+        headers=owner,
+        params={"from": current_to.isoformat(), "to": current_from.isoformat()},
+    )
+    assert reversed_range.status_code == 400
+    assert reversed_range.json()["detail"] == "from must not be after to"

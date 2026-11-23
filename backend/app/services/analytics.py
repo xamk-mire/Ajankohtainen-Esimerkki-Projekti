@@ -79,6 +79,20 @@ class PeriodSummary:
     by_activity_type: tuple[ActivityTypeBreakdown, ...]
 
 
+def previous_window(starts_at: datetime, ends_at: datetime) -> tuple[datetime, datetime]:
+    """Same inclusive length, ending immediately before ``starts_at``.
+
+    The previous end is one microsecond before ``starts_at``, so a session at
+    the current bound stays in the current window only. Both bounds keep their
+    timezone. ``ends_at`` before ``starts_at`` raises ``ValueError``.
+    """
+    if ends_at < starts_at:
+        raise ValueError("from must not be after to")
+    span = ends_at - starts_at
+    previous_end = starts_at - timedelta(microseconds=1)
+    return previous_end - span, previous_end
+
+
 def _sum_actual(measurements: tuple[MeasurementRecord, ...], unit_slug: str) -> Decimal:
     total = Decimal(0)
     for measurement in measurements:

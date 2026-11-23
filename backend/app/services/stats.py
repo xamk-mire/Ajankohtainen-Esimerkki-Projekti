@@ -4,6 +4,7 @@ Every function takes the authenticated ``User`` and passes ``user.id`` into
 the repository. None of them accept a user id from the request.
 """
 
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -24,11 +25,36 @@ from app.services.analytics import (
     SessionRecord,
     StreakSummary,
     goal_completion,
+    previous_window,
     progress_series,
     session_streaks,
     summarize_sessions,
 )
 from app.services.sessions import InvalidSessionRangeError
+
+
+class MissingComparisonBounds(ValueError):
+    """Period comparison needs both inclusive bounds so the previous window has a length."""
+
+
+@dataclass(frozen=True)
+class PeriodComparison:
+    """Current summary, the previous window of the same length, and their difference.
+
+    Both summaries come from ``summarize_sessions``. ``delta_average_intensity``
+    is ``None`` when either window has no intensity.
+    """
+
+    current_from: datetime
+    current_to: datetime
+    previous_from: datetime
+    previous_to: datetime
+    current: PeriodSummary
+    previous: PeriodSummary
+    delta_session_count: int
+    delta_duration_min: Decimal
+    delta_distance_km: Decimal
+    delta_average_intensity: Decimal | None
 
 
 def _decimal(value: Decimal | None) -> Decimal | None:
@@ -155,3 +181,42 @@ def goal_progress_for_user(
         for goal in list_goals_for_user(db, user.id, active=True)
     ]
     return goal_completion(records, targets)
+
+
+def compare_periods_for_user(
+    db: Session,
+    user: User,
+    *,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+) -> PeriodComparison:
+    """Compare the selected window with the window of the same length just before it.
+
+    Each side is ``summary_for_user``, which loads dated sessions for ``user.id``
+    and calls ``summarize_sessions``. Unscheduled sessions stay out of both sides.
+    """
+    if starts_at is None or ends_at is None:
+        raise MissingComparisonBounds()
+    current = summary_for_user(db, user, starts_at=starts_at, ends_at=ends_at)
+    previous_start, previous_end = previous_window(starts_at, ends_at)
+    previous = summary_for_user(
+        db,
+        user,
+        starts_at=previous_start,
+        ends_at=previous_end,
+    )
+    intensity_delta = None
+    if current.average_intensity is not None and previous.average_intensity is not None:
+        intensity_delta = current.average_intensity - previous.average_intensity
+    return PeriodComparison(
+        current_from=starts_at,
+        current_to=ends_at,
+        previous_from=previous_start,
+        previous_to=previous_end,
+        current=current,
+        previous=previous,
+        delta_session_count=current.session_count - previous.session_count,
+        delta_duration_min=current.total_duration_min - previous.total_duration_min,
+        delta_distance_km=current.total_distance_km - previous.total_distance_km,
+        delta_average_intensity=intensity_delta,
+    )

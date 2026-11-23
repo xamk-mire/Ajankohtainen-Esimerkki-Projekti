@@ -8,10 +8,22 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.stats import GoalProgressRead, SeriesPointRead, StatsSummaryRead, StreaksRead
+from app.schemas.stats import (
+    GoalProgressRead,
+    PeriodComparisonRead,
+    SeriesPointRead,
+    StatsSummaryRead,
+    StreaksRead,
+)
 from app.services.analytics import InvalidProgressSeries
 from app.services.sessions import InvalidSessionRangeError
-from app.services.stats import goal_progress_for_user, progress_for_user, streaks_for_user, summary_for_user
+from app.services.stats import (
+    compare_periods_for_user,
+    goal_progress_for_user,
+    progress_for_user,
+    streaks_for_user,
+    summary_for_user,
+)
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
@@ -163,3 +175,42 @@ def read_goal_progress(
             detail="from must not be after to",
         ) from None
     return [GoalProgressRead.model_validate(row, from_attributes=True) for row in rows]
+
+
+@router.get("/compare", response_model=PeriodComparisonRead)
+def read_comparison(
+    session_from: Annotated[
+        datetime,
+        Query(
+            alias="from",
+            description="Inclusive start of the selected window. The previous window has this same length.",
+        ),
+    ],
+    session_to: Annotated[
+        datetime,
+        Query(
+            alias="to",
+            description="Inclusive end of the selected window. The previous window ends immediately before from.",
+        ),
+    ],
+    db: Session = Depends(get_db),
+    current_user: User = Security(get_current_user),
+) -> PeriodComparisonRead:
+    """Current window versus the previous window of the same length.
+
+    Both sides call the summary for the signed-in user. There is no ``user_id``
+    query. Unscheduled sessions are omitted.
+    """
+    try:
+        comparison = compare_periods_for_user(
+            db,
+            current_user,
+            starts_at=session_from,
+            ends_at=session_to,
+        )
+    except InvalidSessionRangeError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="from must not be after to",
+        ) from None
+    return PeriodComparisonRead.model_validate(comparison, from_attributes=True)

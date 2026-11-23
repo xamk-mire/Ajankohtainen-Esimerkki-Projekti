@@ -496,3 +496,27 @@ export function listGoalProgress(filters: StatsSummaryFilters): Promise<GoalProg
   const query = params.toString()
   return apiGet<GoalProgress[]>(query ? `/stats/goal-progress?${query}` : '/stats/goal-progress')
 }
+
+export type PeriodComparison = {
+  current_from: string
+  current_to: string
+  previous_from: string
+  previous_to: string
+  current: StatsSummary
+  previous: StatsSummary
+  delta_session_count: number
+  delta_duration_min: string
+  delta_distance_km: string
+  delta_average_intensity: string | null
+}
+
+export function getPeriodComparison(filters: StatsSummaryFilters): Promise<PeriodComparison> {
+  const params = new URLSearchParams()
+  if (filters.from) {
+    params.set('from', filters.from)
+  }
+  if (filters.to) {
+    params.set('to', filters.to)
+  }
+  return apiGet<PeriodComparison>(`/stats/compare?${params.toString()}`)
+}

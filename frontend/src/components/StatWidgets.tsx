@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getStatsSummary, listGoalProgress, type GoalProgress } from '@/api/client'
+import { getPeriodComparison, getStatsSummary, listGoalProgress, type GoalProgress, type PeriodComparison } from '@/api/client'
 import { failureMessage } from '@/api/messages'
 import { queryKeys, type StatsSummaryFilters } from '@/api/queryKeys'
 import { ErrorBanner } from '@/components/StatusMessage'
@@ -91,6 +91,11 @@ export default function StatWidgets() {
     queryKey: queryKeys.goalProgress(filters),
     queryFn: () => listGoalProgress(filters),
   })
+  const compareQuery = useQuery({
+    queryKey: queryKeys.periodCompare(filters),
+    queryFn: () => getPeriodComparison(filters),
+    enabled: filters.from !== null && filters.to !== null,
+  })
   const summary = summaryQuery.data
   const error = summaryQuery.isError
     ? failureMessage(summaryQuery.error, 'Could not load this period.', 'You cannot view this period.')
@@ -161,6 +166,15 @@ export default function StatWidgets() {
           </li>
         </ul>
       ) : null}
+      {compareQuery.isPending ? (
+        <p className="text-sm text-muted-foreground">Loading the previous window…</p>
+      ) : null}
+      {compareQuery.isError ? (
+        <ErrorBanner>
+          {failureMessage(compareQuery.error, 'Could not compare this period.', 'You cannot view this comparison.')}
+        </ErrorBanner>
+      ) : null}
+      {compareQuery.data ? <p className="text-sm text-muted-foreground">{comparisonText(compareQuery.data)}</p> : null}
       {goalsQuery.isPending ? (
         <p className="text-sm text-muted-foreground">Loading period goals…</p>
       ) : null}
@@ -190,4 +204,27 @@ function goalLabel(goal: GoalProgress): string {
   const percent =
     goal.completion_percent === null ? '—' : `${Number(goal.completion_percent).toFixed(0)}%`
   return `${name}${goal.unit_slug}: ${percent} of the target`
+}
+
+function signedNumber(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '—'
+  }
+  const text = Number.isInteger(value) ? String(value) : value.toFixed(1)
+  return value > 0 ? `+${text}` : text
+}
+
+function comparisonText(comparison: PeriodComparison): string {
+  const previous = comparison.previous
+  const intensity =
+    comparison.delta_average_intensity === null
+      ? '—'
+      : signedNumber(Number(comparison.delta_average_intensity))
+  return (
+    `Previous window: ${previous.session_count} sessions, ` +
+    `${formatDuration(previous.total_duration_min)}, ${formatDistance(previous.total_distance_km)}. ` +
+    `Change: ${signedNumber(comparison.delta_session_count)} sessions, ` +
+    `${signedNumber(Number(comparison.delta_duration_min))} min, ` +
+    `${signedNumber(Number(comparison.delta_distance_km))} km, intensity ${intensity}.`
+  )
 }
