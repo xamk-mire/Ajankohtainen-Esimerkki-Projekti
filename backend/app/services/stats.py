@@ -1,4 +1,8 @@
-"""Load one user's sessions and call pure analytics. No HTTP here."""
+"""Load one user's sessions and call pure analytics. No HTTP here.
+
+Every function takes the authenticated ``User`` and passes ``user.id`` into
+the repository. None of them accept a user id from the request.
+"""
 
 from datetime import datetime, timezone
 from decimal import Decimal

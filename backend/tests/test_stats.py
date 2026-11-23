@@ -434,3 +434,96 @@ def test_streaks_use_the_callers_dated_history(client: TestClient) -> None:
     other_streaks = client.get("/stats/streaks", headers=other)
     assert other_streaks.status_code == 200
     assert other_streaks.json() == {"current": 8, "longest": 8}
+
+
+def test_stats_ignore_the_other_user_even_if_user_id_is_sent(client: TestClient) -> None:
+    spec = client.get("/openapi.json").json()
+    for path, methods in spec["paths"].items():
+        if not path.startswith("/stats/"):
+            continue
+        for operation in methods.values():
+            names = {parameter["name"] for parameter in operation.get("parameters", [])}
+            assert "user_id" not in names
+
+    def login(email: str) -> tuple[dict[str, str], str]:
+        created = client.post(
+            "/auth/register",
+            json={"email": email, "password": "demo-pass-1", "display_name": "Stats"},
+        )
+        assert created.status_code == 201
+        user_id = created.json()["id"]
+        signed_in = client.post(
+            "/auth/login",
+            json={"email": email, "password": "demo-pass-1"},
+        )
+        assert signed_in.status_code == 200
+        return {"Authorization": f"Bearer {signed_in.json()['access_token']}"}, user_id
+
+    owner, _owner_id = login(f"s409-a-{uuid.uuid4().hex[:8]}@example.com")
+    other, other_id = login(f"s409-b-{uuid.uuid4().hex[:8]}@example.com")
+
+    db = client.app.state.testing_sessionmaker()
+    activity = ActivityType(name="Running", slug=f"running-{uuid.uuid4().hex[:6]}", is_system=True)
+    distance = UnitType(name="Distance", slug="distance_km", unit_label="km", is_system=True)
+    db.add_all([activity, distance])
+    db.flush()
+    db.add(
+        ActivityTypeUnitType(
+            activity_type_id=activity.id,
+            unit_type_id=distance.id,
+            sort_order=0,
+            is_required=False,
+            per_set=False,
+        )
+    )
+    db.commit()
+    activity_id = str(activity.id)
+    distance_id = str(distance.id)
+    db.close()
+
+    today = datetime.now(timezone.utc).date()
+    _session(
+        client,
+        owner,
+        name="Owner",
+        session_at=_noon(today - timedelta(days=1)),
+        intensity=5,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": "9", "actual_value": "5"},
+        ],
+    )
+    for offset in (0, 1):
+        _session(
+            client,
+            other,
+            name=f"Other {offset}",
+            session_at=_noon(today - timedelta(days=offset)),
+            intensity=9,
+            activity_id=activity_id,
+            measurements=[
+                {"unit_type_id": distance_id, "planned_value": None, "actual_value": "100"},
+            ],
+        )
+
+    summary = client.get("/stats/summary", headers=owner, params={"user_id": other_id})
+    assert summary.status_code == 200
+    assert summary.json()["session_count"] == 1
+    assert Decimal(summary.json()["total_distance_km"]) == Decimal("5")
+
+    progress = client.get(
+        "/stats/progress",
+        headers=owner,
+        params={"metric": "distance_km", "granularity": "month", "user_id": other_id},
+    )
+    assert progress.status_code == 200
+    assert sum(Decimal(row["value"]) for row in progress.json()) == Decimal("5")
+
+    streaks = client.get("/stats/streaks", headers=owner, params={"user_id": other_id})
+    assert streaks.status_code == 200
+    assert streaks.json() == {"current": 1, "longest": 1}
+
+    other_summary = client.get("/stats/summary", headers=other)
+    assert other_summary.status_code == 200
+    assert other_summary.json()["session_count"] == 2
+    assert Decimal(other_summary.json()["total_distance_km"]) == Decimal("200")
