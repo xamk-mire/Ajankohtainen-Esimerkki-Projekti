@@ -12,14 +12,18 @@ from sqlalchemy.orm import Session
 
 from app.models.user import User
 from app.models.workout_session import WorkoutSession
+from app.repositories.goal import list_goals_for_user
 from app.repositories.session import list_dated_sessions_for_user
 from app.services.analytics import (
+    GoalProgress,
+    GoalTarget,
     MeasurementRecord,
     PeriodSummary,
     SeriesPoint,
     SessionItemRecord,
     SessionRecord,
     StreakSummary,
+    goal_completion,
     progress_series,
     session_streaks,
     summarize_sessions,
@@ -125,3 +129,29 @@ def streaks_for_user(db: Session, user: User) -> StreakSummary:
         _load_records(db, user, starts_at=None, ends_at=None),
         as_of=datetime.now(timezone.utc).date(),
     )
+
+
+def goal_progress_for_user(
+    db: Session,
+    user: User,
+    *,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+) -> list[GoalProgress]:
+    """Completion of the authenticated user's active goals for this range.
+
+    Inactive goals are omitted. Totals come from ``goal_completion``.
+    """
+    records = _load_records(db, user, starts_at=starts_at, ends_at=ends_at)
+    targets = [
+        GoalTarget(
+            goal_id=goal.id,
+            unit_type_id=goal.unit_type_id,
+            unit_slug=goal.unit_type.slug,
+            activity_type_id=goal.activity_type_id,
+            activity_name=None if goal.activity_type is None else goal.activity_type.name,
+            target_value=Decimal(str(goal.target_value)),
+        )
+        for goal in list_goals_for_user(db, user.id, active=True)
+    ]
+    return goal_completion(records, targets)

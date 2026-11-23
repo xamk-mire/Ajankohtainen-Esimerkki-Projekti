@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getStatsSummary } from '@/api/client'
+import { getStatsSummary, listGoalProgress, type GoalProgress } from '@/api/client'
 import { failureMessage } from '@/api/messages'
 import { queryKeys, type StatsSummaryFilters } from '@/api/queryKeys'
 import { ErrorBanner } from '@/components/StatusMessage'
@@ -87,6 +87,10 @@ export default function StatWidgets() {
     queryKey: queryKeys.statsSummary(filters),
     queryFn: () => getStatsSummary(filters),
   })
+  const goalsQuery = useQuery({
+    queryKey: queryKeys.goalProgress(filters),
+    queryFn: () => listGoalProgress(filters),
+  })
   const summary = summaryQuery.data
   const error = summaryQuery.isError
     ? failureMessage(summaryQuery.error, 'Could not load this period.', 'You cannot view this period.')
@@ -157,6 +161,33 @@ export default function StatWidgets() {
           </li>
         </ul>
       ) : null}
+      {goalsQuery.isPending ? (
+        <p className="text-sm text-muted-foreground">Loading period goals…</p>
+      ) : null}
+      {goalsQuery.isError ? (
+        <ErrorBanner>
+          {failureMessage(goalsQuery.error, 'Could not load period goals.', 'You cannot view these period goals.')}
+        </ErrorBanner>
+      ) : null}
+      {goalsQuery.isSuccess && goalsQuery.data.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No active period goals.</p>
+      ) : null}
+      {goalsQuery.isSuccess && goalsQuery.data.length > 0 ? (
+        <ul className="flex flex-col gap-2">
+          {goalsQuery.data.map((goal) => (
+            <li key={goal.goal_id} className="text-sm text-muted-foreground">
+              {goalLabel(goal)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   )
+}
+
+function goalLabel(goal: GoalProgress): string {
+  const name = goal.activity_name ? `${goal.activity_name} · ` : ''
+  const percent =
+    goal.completion_percent === null ? '—' : `${Number(goal.completion_percent).toFixed(0)}%`
+  return `${name}${goal.unit_slug}: ${percent} of the target`
 }

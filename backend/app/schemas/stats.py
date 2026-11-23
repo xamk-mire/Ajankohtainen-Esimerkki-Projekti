@@ -62,3 +62,22 @@ class StreaksRead(BaseModel):
 
     current: int
     longest: int
+
+
+class GoalProgressRead(BaseModel):
+    """Active goal compared with this period's actual total for its unit.
+
+    ``completion_percent`` is ``actual_total / target_value * 100``. Inactive
+    goals are omitted. Another user's goals are not included.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    goal_id: uuid.UUID
+    unit_type_id: uuid.UUID
+    unit_slug: str
+    activity_type_id: uuid.UUID | None
+    activity_name: str | None
+    target_value: Decimal
+    actual_total: Decimal
+    completion_percent: Decimal | None

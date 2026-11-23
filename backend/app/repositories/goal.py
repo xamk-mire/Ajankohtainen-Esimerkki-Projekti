@@ -1,7 +1,7 @@
 import uuid
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.goal import Goal
 
@@ -12,7 +12,14 @@ def list_goals_for_user(
     *,
     active: bool | None = None,
 ) -> list[Goal]:
-    statement = select(Goal).where(Goal.user_id == user_id)
+    statement = (
+        select(Goal)
+        .where(Goal.user_id == user_id)
+        .options(
+            selectinload(Goal.unit_type),
+            selectinload(Goal.activity_type),
+        )
+    )
     if active is not None:
         statement = statement.where(Goal.active.is_(active))
     statement = statement.order_by(Goal.created_at.desc())

@@ -159,6 +159,83 @@ def summarize_sessions(sessions: list[SessionRecord]) -> PeriodSummary:
     )
 
 
+@dataclass(frozen=True)
+class GoalTarget:
+    """One active goal already limited to a single user.
+
+    ``unit_slug`` is the catalog slug for ``unit_type_id``. ``activity_type_id``
+    is null when the target covers every exercise.
+    """
+
+    goal_id: UUID
+    unit_type_id: UUID
+    unit_slug: str
+    activity_type_id: UUID | None
+    activity_name: str | None
+    target_value: Decimal
+
+
+@dataclass(frozen=True)
+class GoalProgress:
+    """Actual total for a goal's unit divided by its target.
+
+    ``completion_percent`` is ``actual_total / target_value * 100``. It is
+    ``None`` when ``target_value`` is 0. It may be greater than 100.
+    """
+
+    goal_id: UUID
+    unit_type_id: UUID
+    unit_slug: str
+    activity_type_id: UUID | None
+    activity_name: str | None
+    target_value: Decimal
+    actual_total: Decimal
+    completion_percent: Decimal | None
+
+
+def _actual_for_goal(sessions: list[SessionRecord], goal: GoalTarget) -> Decimal:
+    total = Decimal(0)
+    for session in sessions:
+        if session.session_at is None:
+            continue
+        for item in session.items:
+            if goal.activity_type_id is not None and item.activity_type_id != goal.activity_type_id:
+                continue
+            total += _sum_actual(item.measurements, goal.unit_slug)
+    return total
+
+
+def goal_completion(
+    sessions: list[SessionRecord],
+    goals: list[GoalTarget],
+) -> list[GoalProgress]:
+    """Compare dated-session actuals with goal targets.
+
+    The caller passes one user's sessions and that user's active goals.
+    Totals use ``actual_value`` for the goal's unit slug. Planned values are
+    not used. A goal with an activity type counts only that exercise.
+    Sessions with a null ``session_at`` are omitted. This function does not
+    query the database.
+    """
+    progress: list[GoalProgress] = []
+    for goal in goals:
+        actual = _actual_for_goal(sessions, goal)
+        percent = None if goal.target_value == 0 else (actual / goal.target_value) * Decimal(100)
+        progress.append(
+            GoalProgress(
+                goal_id=goal.goal_id,
+                unit_type_id=goal.unit_type_id,
+                unit_slug=goal.unit_slug,
+                activity_type_id=goal.activity_type_id,
+                activity_name=goal.activity_name,
+                target_value=goal.target_value,
+                actual_total=actual,
+                completion_percent=percent,
+            )
+        )
+    return progress
+
+
 class InvalidProgressSeries(ValueError):
     """``metric`` or ``granularity`` is outside the documented set."""
 

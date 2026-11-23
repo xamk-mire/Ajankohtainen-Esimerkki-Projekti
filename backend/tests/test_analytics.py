@@ -16,10 +16,12 @@ from uuid import UUID
 import pytest
 
 from app.services.analytics import (
+    GoalTarget,
     InvalidProgressSeries,
     MeasurementRecord,
     SessionItemRecord,
     SessionRecord,
+    goal_completion,
     progress_series,
     session_streaks,
     summarize_sessions,
@@ -225,3 +227,50 @@ def test_session_streaks_known_history(known_sessions: list[SessionRecord]) -> N
     streaks = session_streaks(known_sessions, as_of=AS_OF)
     assert streaks.current == 1
     assert streaks.longest == 3
+
+
+def test_goal_completion_uses_actuals_for_the_goal_unit() -> None:
+    run_id = UUID("00000000-0000-4000-8000-000000000001")
+    lift_id = UUID("00000000-0000-4000-8000-000000000002")
+    when = datetime(2026, 3, 2, 9, 0, tzinfo=timezone.utc)
+    sessions = [
+        SessionRecord(
+            session_at=None,
+            intensity=None,
+            items=(
+                SessionItemRecord(
+                    run_id,
+                    "Running",
+                    (MeasurementRecord("distance_km", None, Decimal("99")),),
+                ),
+            ),
+        ),
+        SessionRecord(
+            session_at=when,
+            intensity=5,
+            items=(
+                SessionItemRecord(
+                    run_id,
+                    "Running",
+                    (MeasurementRecord("distance_km", Decimal("9"), Decimal("10")),),
+                ),
+                SessionItemRecord(
+                    lift_id,
+                    "Bench press",
+                    (MeasurementRecord("weight_kg", None, Decimal("60"), 1),),
+                ),
+            ),
+        ),
+    ]
+    rows = goal_completion(
+        sessions,
+        [
+            GoalTarget(UUID(int=1), UUID(int=2), "distance_km", None, None, Decimal("40")),
+            GoalTarget(UUID(int=3), UUID(int=4), "weight_kg", lift_id, "Bench press", Decimal("50")),
+        ],
+    )
+    assert rows[0].actual_total == Decimal("10")
+    assert rows[0].completion_percent == Decimal("25")
+    assert rows[1].actual_total == Decimal("60")
+    assert rows[1].completion_percent == Decimal("120")
+    assert goal_completion(sessions, []) == []

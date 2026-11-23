@@ -39,4 +39,5 @@ export const queryKeys = {
   session: (id: string) => ['sessions', 'detail', id] as const,
   progress: (filters: ProgressFilters) => ['stats', 'progress', filters] as const,
   statsSummary: (filters: StatsSummaryFilters) => ['stats', 'summary', filters] as const,
+  goalProgress: (filters: StatsSummaryFilters) => ['stats', 'goal-progress', filters] as const,
 }

@@ -473,3 +473,26 @@ export function getStatsSummary(filters: StatsSummaryFilters): Promise<StatsSumm
   const query = params.toString()
   return apiGet<StatsSummary>(query ? `/stats/summary?${query}` : '/stats/summary')
 }
+
+export type GoalProgress = {
+  goal_id: string
+  unit_type_id: string
+  unit_slug: string
+  activity_type_id: string | null
+  activity_name: string | null
+  target_value: string
+  actual_total: string
+  completion_percent: string | null
+}
+
+export function listGoalProgress(filters: StatsSummaryFilters): Promise<GoalProgress[]> {
+  const params = new URLSearchParams()
+  if (filters.from) {
+    params.set('from', filters.from)
+  }
+  if (filters.to) {
+    params.set('to', filters.to)
+  }
+  const query = params.toString()
+  return apiGet<GoalProgress[]>(query ? `/stats/goal-progress?${query}` : '/stats/goal-progress')
+}

@@ -8,10 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.deps import get_current_user
 from app.db.session import get_db
 from app.models.user import User
-from app.schemas.stats import SeriesPointRead, StatsSummaryRead, StreaksRead
+from app.schemas.stats import GoalProgressRead, SeriesPointRead, StatsSummaryRead, StreaksRead
 from app.services.analytics import InvalidProgressSeries
 from app.services.sessions import InvalidSessionRangeError
-from app.services.stats import progress_for_user, streaks_for_user, summary_for_user
+from app.services.stats import goal_progress_for_user, progress_for_user, streaks_for_user, summary_for_user
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
@@ -124,3 +124,42 @@ def read_streaks(
         streaks_for_user(db, current_user),
         from_attributes=True,
     )
+
+
+@router.get("/goal-progress", response_model=list[GoalProgressRead])
+def read_goal_progress(
+    session_from: Annotated[
+        datetime | None,
+        Query(
+            alias="from",
+            description="Inclusive lower bound on session_at. Unscheduled sessions are excluded.",
+        ),
+    ] = None,
+    session_to: Annotated[
+        datetime | None,
+        Query(
+            alias="to",
+            description="Inclusive upper bound on session_at. Unscheduled sessions are excluded.",
+        ),
+    ] = None,
+    db: Session = Depends(get_db),
+    current_user: User = Security(get_current_user),
+) -> list[GoalProgressRead]:
+    """Active goals for the current user, as a percent of this period's actuals.
+
+    The percent is the period total for the goal's unit slug divided by
+    ``target_value``. Inactive goals are omitted. There is no ``user_id`` query.
+    """
+    try:
+        rows = goal_progress_for_user(
+            db,
+            current_user,
+            starts_at=session_from,
+            ends_at=session_to,
+        )
+    except InvalidSessionRangeError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="from must not be after to",
+        ) from None
+    return [GoalProgressRead.model_validate(row, from_attributes=True) for row in rows]

@@ -527,3 +527,99 @@ def test_stats_ignore_the_other_user_even_if_user_id_is_sent(client: TestClient)
     assert other_summary.status_code == 200
     assert other_summary.json()["session_count"] == 2
     assert Decimal(other_summary.json()["total_distance_km"]) == Decimal("200")
+
+
+def test_goal_progress_uses_active_goals_for_the_caller(client: TestClient) -> None:
+    assert client.get("/stats/goal-progress").status_code == 401
+
+    owner = _auth_header(client, f"s4s1-a-{uuid.uuid4().hex[:8]}@example.com")
+    other = _auth_header(client, f"s4s1-b-{uuid.uuid4().hex[:8]}@example.com")
+
+    db = client.app.state.testing_sessionmaker()
+    activity = ActivityType(name="Running", slug=f"running-{uuid.uuid4().hex[:6]}", is_system=True)
+    distance = UnitType(name="Distance", slug="distance_km", unit_label="km", is_system=True)
+    db.add_all([activity, distance])
+    db.flush()
+    db.add(
+        ActivityTypeUnitType(
+            activity_type_id=activity.id,
+            unit_type_id=distance.id,
+            sort_order=0,
+            is_required=False,
+            per_set=False,
+        )
+    )
+    db.commit()
+    activity_id = str(activity.id)
+    distance_id = str(distance.id)
+    db.close()
+
+    today = datetime.now(timezone.utc).date()
+    _session(
+        client,
+        owner,
+        name="Owner",
+        session_at=_noon(today),
+        intensity=5,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": "9", "actual_value": "5"},
+        ],
+    )
+    _session(
+        client,
+        other,
+        name="Other",
+        session_at=_noon(today),
+        intensity=9,
+        activity_id=activity_id,
+        measurements=[
+            {"unit_type_id": distance_id, "planned_value": None, "actual_value": "100"},
+        ],
+    )
+
+    active = client.post(
+        "/goals",
+        headers=owner,
+        json={
+            "unit_type_id": distance_id,
+            "target_value": "20",
+            "period": "week",
+            "active": True,
+        },
+    )
+    assert active.status_code == 201
+    inactive = client.post(
+        "/goals",
+        headers=owner,
+        json={
+            "unit_type_id": distance_id,
+            "target_value": "1",
+            "period": "month",
+            "active": False,
+        },
+    )
+    assert inactive.status_code == 201
+    foreign = client.post(
+        "/goals",
+        headers=other,
+        json={
+            "unit_type_id": distance_id,
+            "target_value": "10",
+            "period": "week",
+        },
+    )
+    assert foreign.status_code == 201
+
+    progress = client.get(
+        "/stats/goal-progress",
+        headers=owner,
+        params={"user_id": foreign.json()["user_id"]},
+    )
+    assert progress.status_code == 200
+    rows = progress.json()
+    assert len(rows) == 1
+    assert rows[0]["goal_id"] == active.json()["id"]
+    assert rows[0]["unit_slug"] == "distance_km"
+    assert Decimal(rows[0]["actual_total"]) == Decimal("5")
+    assert Decimal(rows[0]["completion_percent"]) == Decimal("25")
