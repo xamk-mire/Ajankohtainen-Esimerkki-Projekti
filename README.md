@@ -179,6 +179,22 @@ CORS allows `GET`, `POST`, `PATCH`, `DELETE`, and `OPTIONS`.
 
 `unit_type_id` must exist, or the write is **422**. `activity_type_id`, when set, must be a system exercise or one of your custom types. `GET /goals?active=true` or `active=false` filters that flag; omit it to list every goal you own. Deactivate with `PATCH` `{ "active": false }`. `DELETE` returns **204**.
 
+## Stats API
+
+`/stats/summary`, `/stats/progress`, and `/stats/streaks` require a Bearer token. The user id comes from that token. There is no `user_id` parameter, and another user's sessions are not included. Response shapes are in [OpenAPI](http://localhost:8000/docs).
+
+The math is pure Python in `backend/app/services/analytics.py`. That file does not import FastAPI and does not query the database. The HTTP layer loads the current user's dated sessions, then calls those functions. Duration and distance are sums of `actual_value` for the Sprint 2 unit slugs `duration_min` and `distance_km`. Planned values are not used. A missing actual value adds nothing. A session with a null `session_at` is omitted.
+
+| Endpoint | Purpose | Query |
+| --- | --- | --- |
+| `GET /stats/summary` | Session count, total duration, total distance, average intensity, and distance by exercise | `from` and `to`, inclusive on `session_at`. Omit a bound to leave that side open. `from` after `to` is **400** `from must not be after to`. `average_intensity` is null when no included session has an intensity. |
+| `GET /stats/progress` | Chart points `period_label` and `value` | `metric` is `sessions`, `duration_min`, or `distance_km`. `granularity` is `week` or `month`. Optional `activity_type_id`, `from`, and `to`. An unknown metric or granularity is **422**. A valid query with no sessions is **200** and `[]`. Weeks are ISO weeks starting Monday (`2026-W10`). Months are `2026-03`. |
+| `GET /stats/streaks` | `current` and `longest` day counts | No query parameters. This is the user's whole dated history, not a `from`/`to` window. |
+
+A streak is consecutive UTC calendar days with at least one dated session, not a run of weeks. Several sessions on the same day count as one day, and unscheduled sessions do not count. `current` is the run that reaches today or yesterday, so today does not already need a session. If the latest session is older than yesterday, `current` is 0. `longest` is the longest run in that history. An empty history returns zeros.
+
+Analytics tests do not need Postgres. From `backend/`, run `pytest tests/test_analytics.py`. From the repo root, run `pytest backend/tests/test_analytics.py`. `pytest tests/test_stats.py` from `backend/` checks the three routes. Sprint 5 can read these same summaries. This API does not add AI insights.
+
 ## Period goals
 
 `/goals` is behind the same login gate. It lists this user's period goals from `GET /goals`. **Create period goal** sends `unit_type_id`, a target greater than 0, and `week` or `month`. An exercise is optional. These are period targets, not planned sets. **Deactivate** sends `PATCH` `{ "active": false }`. **Activate** turns that flag back on. The unit list comes from the exercise catalog.
