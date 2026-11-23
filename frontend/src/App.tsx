@@ -6,6 +6,7 @@ import GoalsPage from './pages/GoalsPage'
 import LoginPage from './pages/LoginPage'
 import PlanDetailPage from './pages/PlanDetailPage'
 import PlansPage from './pages/PlansPage'
+import ProgressPage from './pages/ProgressPage'
 import RegisterPage from './pages/RegisterPage'
 import SessionFormPage from './pages/SessionFormPage'
 import SessionsPage from './pages/SessionsPage'
@@ -24,6 +25,7 @@ function App() {
         <Route path="/plans/:planId" element={<PlanDetailPage />} />
         <Route path="/calendar" element={<CalendarPage />} />
         <Route path="/goals" element={<GoalsPage />} />
+        <Route path="/progress" element={<ProgressPage />} />
       </Route>
     </Routes>
   )
