@@ -2,11 +2,11 @@
 
 Callers pass lists that are already limited to one user. This module does not
 query the database, does not accept a user id, and does not import FastAPI or
-SQLAlchemy. Streak functions belong in a later ticket.
+SQLAlchemy. Callers choose the history they pass in.
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -242,3 +242,55 @@ def progress_series(
     return [
         SeriesPoint(period_label=label, value=totals[label]) for label in sorted(totals)
     ]
+
+
+@dataclass(frozen=True)
+class StreakSummary:
+    """Day streak counts. ``current`` and ``longest`` are zero when nothing qualifies."""
+
+    current: int
+    longest: int
+
+
+def session_streaks(sessions: list[SessionRecord], *, as_of: date) -> StreakSummary:
+    """Count consecutive calendar days that contain at least one session.
+
+    This is a day streak, not a week streak. The whole list is the history:
+    there is no shorter window inside this function. A session with a null
+    ``session_at`` does not count. Several sessions on one UTC date count as
+    one active day. A naive ``session_at`` is treated as UTC.
+
+    ``as_of`` is the caller's today. Today does not have to contain a session.
+    The current streak is the run of active days that reaches ``as_of`` or the
+    day before it. If the latest active day is older than yesterday, ``current``
+    is 0. Days after ``as_of`` do not extend the current streak.
+
+    ``longest`` is the longest run of consecutive active days in the list,
+    including days after ``as_of``. An empty or all-unscheduled list returns
+    zeros.
+    """
+    active = {
+        _utc_date(session.session_at)
+        for session in sessions
+        if session.session_at is not None
+    }
+    if not active:
+        return StreakSummary(current=0, longest=0)
+
+    ordered = sorted(active)
+    longest = 1
+    run = 1
+    for previous, current_day in zip(ordered, ordered[1:], strict=False):
+        if current_day == previous + timedelta(days=1):
+            run += 1
+            longest = max(longest, run)
+        else:
+            run = 1
+
+    current = 0
+    day = as_of if as_of in active else as_of - timedelta(days=1)
+    if day in active:
+        while day in active:
+            current += 1
+            day -= timedelta(days=1)
+    return StreakSummary(current=current, longest=longest)
