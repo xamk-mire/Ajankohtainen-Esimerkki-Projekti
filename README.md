@@ -145,6 +145,8 @@ pytest
 
 That covers register → login → `GET /auth/me`, and asserts **401** without a token. `tests/test_sessions.py` covers owner-scoped `/sessions` create, list, update, and delete, including nested items. After rebuilding `api`, `docker compose exec api pytest` works the same.
 
+Analytics math does not need Postgres. From `backend/`, run `pytest tests/test_analytics.py`. From the repo root, run `pytest backend/tests/test_analytics.py`.
+
 ## Sessions API
 
 `/sessions` requires a Bearer token. List, create, read, patch, and delete apply only to the current user. Another user's session id returns **404** `Session not found` (the same response as a missing id). Optional `plan_id` must be a plan you own; otherwise **404** `Plan not found`.
