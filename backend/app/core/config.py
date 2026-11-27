@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     sqladmin_secret_key: str = "change-me-sqladmin-secret"
     jwt_secret: str = "change-me-jwt-secret-use-a-long-random-string"
     access_token_expire_minutes: int = 60
+    # Local Ollama. Override with OLLAMA_BASE_URL and OLLAMA_MODEL.
+    # From the api container, the host runtime is http://host.docker.internal:11434.
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "llama3.2"
 
     @property
     def cors_origin_list(self) -> list[str]:
