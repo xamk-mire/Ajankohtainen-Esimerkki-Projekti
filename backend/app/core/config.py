@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -33,9 +34,20 @@ class Settings(BaseSettings):
     jwt_secret: str = "change-me-jwt-secret-use-a-long-random-string"
     access_token_expire_minutes: int = 60
     # Local Ollama. Override with OLLAMA_BASE_URL and OLLAMA_MODEL.
+    # Host install: http://localhost:11434.
     # From the api container, the host runtime is http://host.docker.internal:11434.
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
+    # ollama (default) or cloud. Unknown values fail when settings load.
+    ai_provider: str = "ollama"
+
+    @field_validator("ai_provider")
+    @classmethod
+    def known_ai_provider(cls, value: str) -> str:
+        name = value.strip().lower()
+        if name not in {"ollama", "cloud"}:
+            raise ValueError("AI_PROVIDER must be 'ollama' or 'cloud'")
+        return name
 
     @property
     def cors_origin_list(self) -> list[str]:
